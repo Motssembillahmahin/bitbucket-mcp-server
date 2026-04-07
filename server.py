@@ -445,6 +445,68 @@ def get_pipeline_step_log(workspace: str, repo_slug: str,
         return {"log": r.text} if r.is_success else {"error": r.status_code, "detail": r.text}
 
 
+@mcp.tool()
+def get_failed_pipeline_logs(workspace: str, repo_slug: str, pipeline_uuid: str = "") -> dict:
+    """Get logs for all failed steps in a pipeline. If pipeline_uuid is omitted, uses the latest failed pipeline."""
+    if not pipeline_uuid:
+        pipelines_resp = _req(
+            "GET",
+            f"/repositories/{workspace}/{repo_slug}/pipelines/",
+            params={"pagelen": 10, "sort": "-created_on"},
+        )
+        if "error" in pipelines_resp:
+            return pipelines_resp
+        failed_pipeline = None
+        for p in pipelines_resp.get("values", []):
+            if p.get("state", {}).get("result", {}).get("name") in ("FAILED", "ERROR"):
+                failed_pipeline = p
+                break
+        if not failed_pipeline:
+            return {"error": "no_failed_pipeline", "detail": "No recently failed pipeline found"}
+        pipeline_uuid = failed_pipeline["uuid"]
+        pipeline_info = failed_pipeline
+    else:
+        pipeline_info = _req("GET", f"/repositories/{workspace}/{repo_slug}/pipelines/{pipeline_uuid}")
+        if "error" in pipeline_info:
+            return pipeline_info
+
+    steps_resp = _req("GET", f"/repositories/{workspace}/{repo_slug}/pipelines/{pipeline_uuid}/steps/")
+    if "error" in steps_resp:
+        return steps_resp
+
+    failed_steps = [
+        s for s in steps_resp.get("values", [])
+        if s.get("state", {}).get("result", {}).get("name") in ("FAILED", "ERROR")
+    ]
+    if not failed_steps:
+        return {"pipeline_info": pipeline_info, "failed_steps": [], "detail": "No individual steps failed"}
+
+    results = []
+    base = f"{BASE_URL}/repositories/{workspace}/{repo_slug}/pipelines/{pipeline_uuid}/steps"
+    with _client() as c:
+        for step in failed_steps:
+            step_uuid = step["uuid"]
+            r = c.get(f"{base}/{step_uuid}/log")
+            log_text = r.text if r.is_success else f"[log fetch error {r.status_code}]"
+            results.append({
+                "name": step.get("name", ""),
+                "uuid": step_uuid,
+                "state": step.get("state", {}),
+                "log": log_text,
+            })
+
+    return {
+        "pipeline_info": {
+            "uuid": pipeline_info.get("uuid"),
+            "build_number": pipeline_info.get("build_number"),
+            "state": pipeline_info.get("state"),
+            "created_on": pipeline_info.get("created_on"),
+            "target": pipeline_info.get("target"),
+        },
+        "failed_steps": results,
+    }
+
+
 # ════════════════════════════════════════════════════════════════════════════
 # DEPLOY KEYS & WEBHOOKS
 # ════════════════════════════════════════════════════════════════════════════
