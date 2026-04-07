@@ -363,6 +363,29 @@ def add_pr_inline_comment(
     )
 
 
+@mcp.tool()
+def update_pr_comment(
+    workspace: str, repo_slug: str, pr_id: int, comment_id: int, content: str
+) -> dict:
+    """Update the text of an existing pull request comment (general or inline)."""
+    return _req(
+        "PUT",
+        f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/comments/{comment_id}",
+        json={"content": {"raw": content}},
+    )
+
+
+@mcp.tool()
+def delete_pr_comment(
+    workspace: str, repo_slug: str, pr_id: int, comment_id: int
+) -> dict:
+    """Delete a pull request comment (general or inline)."""
+    return _req(
+        "DELETE",
+        f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/comments/{comment_id}",
+    )
+
+
 # ════════════════════════════════════════════════════════════════════════════
 # SOURCE / FILE CONTENTS
 # ════════════════════════════════════════════════════════════════════════════
