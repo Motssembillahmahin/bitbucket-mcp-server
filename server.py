@@ -421,6 +421,44 @@ def trigger_pipeline(workspace: str, repo_slug: str, branch: str) -> dict:
 
 
 @mcp.tool()
+def trigger_custom_pipeline(
+    workspace: str,
+    repo_slug: str,
+    pipeline_name: str,
+    branch: str = "main",
+    variables: dict[str, str] | None = None,
+) -> dict:
+    """Trigger a named custom pipeline from bitbucket-pipelines.yml on a branch with optional variables.
+
+    pipeline_name: the key under 'custom:' in bitbucket-pipelines.yml, e.g. 'run-regression-tests'
+    variables: dict of variable key→value pairs, e.g. {"TEST_SCOPE": "crud", "TEST_STAGE": "stg"}
+    """
+    payload: dict[str, Any] = {
+        "target": {
+            "ref_type": "branch",
+            "type": "pipeline_ref_target",
+            "ref_name": branch,
+            "selector": {
+                "type": "custom",
+                "pattern": pipeline_name,
+            },
+        }
+    }
+    if variables:
+        payload["variables"] = [{"key": k, "value": v} for k, v in variables.items()]
+    return _req("POST", f"/repositories/{workspace}/{repo_slug}/pipelines/", json=payload)
+
+
+@mcp.tool()
+def get_pipeline_config(workspace: str, repo_slug: str, ref: str = "main") -> dict:
+    """Fetch bitbucket-pipelines.yml to see all available pipeline definitions and their variables."""
+    url = f"{BASE_URL}/repositories/{workspace}/{repo_slug}/src/{ref}/bitbucket-pipelines.yml"
+    with _client() as c:
+        r = c.get(url)
+        return {"config": r.text} if r.is_success else {"error": r.status_code, "detail": r.text}
+
+
+@mcp.tool()
 def stop_pipeline(workspace: str, repo_slug: str, pipeline_uuid: str) -> dict:
     """Stop a running pipeline."""
     return _req("POST",
