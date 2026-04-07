@@ -316,6 +316,53 @@ def get_pr_review_summary(workspace: str, repo_slug: str, pr_id: int) -> dict:
     }
 
 
+@mcp.tool()
+def list_pr_inline_comments(workspace: str, repo_slug: str, pr_id: int) -> dict:
+    """List only inline (file/line-level) comments on a pull request, with filename and line info."""
+    resp = _req(
+        "GET",
+        f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/comments",
+        params={"pagelen": 100},
+    )
+    if "error" in resp:
+        return resp
+    inline_comments = [
+        {
+            "id": c.get("id"),
+            "filename": c.get("inline", {}).get("path"),
+            "from_line": c.get("inline", {}).get("from"),
+            "to_line": c.get("inline", {}).get("to"),
+            "content": c.get("content", {}).get("raw"),
+            "author": c.get("user", {}).get("display_name"),
+            "created_on": c.get("created_on"),
+        }
+        for c in resp.get("values", [])
+        if c.get("inline")
+    ]
+    return {"inline_comments": inline_comments, "count": len(inline_comments)}
+
+
+@mcp.tool()
+def add_pr_inline_comment(
+    workspace: str,
+    repo_slug: str,
+    pr_id: int,
+    filename: str,
+    to_line: int,
+    content: str,
+    from_line: int = 0,
+) -> dict:
+    """Add an inline (file/line-level) comment to a specific file and line in a pull request."""
+    inline: dict[str, Any] = {"to": to_line, "path": filename}
+    if from_line:
+        inline["from"] = from_line
+    return _req(
+        "POST",
+        f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/comments",
+        json={"content": {"raw": content}, "inline": inline},
+    )
+
+
 # ════════════════════════════════════════════════════════════════════════════
 # SOURCE / FILE CONTENTS
 # ════════════════════════════════════════════════════════════════════════════
