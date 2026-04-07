@@ -90,7 +90,7 @@ If using Claude Desktop, add to `~/Library/Application Support/Claude/claude_des
 
 ---
 
-## 🛠️ Available Tools (60+)
+## 🛠️ Available Tools (83)
 
 ### Repositories
 - `list_repositories` — List all repos in a workspace
@@ -128,6 +128,13 @@ If using Claude Desktop, add to `~/Library/Application Support/Claude/claude_des
 - `get_pull_request_diff` — Get PR diff
 - `list_pull_request_commits` — List PR commits
 
+#### Smart PR Review Tools
+- `get_pr_review_summary` — Consolidated PR review: metadata, reviewers, all comments, commits, and full diff in one call
+- `list_pr_inline_comments` — List only inline (file/line-level) review comments with filename and line number
+- `add_pr_inline_comment` — Add an inline comment to a specific file and line in a PR
+- `update_pr_comment` — Edit the text of any existing PR comment
+- `delete_pr_comment` — Delete a PR comment
+
 ### Source / Files
 - `get_file_content` — Get raw file content
 - `list_directory` — List files in a directory
@@ -154,6 +161,11 @@ If using Claude Desktop, add to `~/Library/Application Support/Claude/claude_des
 - `stop_pipeline` — Stop a running pipeline
 - `list_pipeline_steps` — List steps in a pipeline
 - `get_pipeline_step_log` — Get step log output
+
+#### Smart Pipeline Tools
+- `trigger_custom_pipeline` — Trigger any named custom pipeline from `bitbucket-pipelines.yml` on any branch with optional variables (e.g. `{"TEST_SCOPE": "crud"}`)
+- `get_pipeline_config` — Fetch `bitbucket-pipelines.yml` to see all available pipeline definitions and their variables
+- `get_failed_pipeline_logs` — Automatically find the latest failed pipeline (or a specific one) and fetch all failed step logs in one call
 
 ### Pipeline Variables
 - `list_pipeline_variables` — List env variables
