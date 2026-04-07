@@ -273,6 +273,119 @@ def list_pull_request_commits(workspace: str, repo_slug: str, pr_id: int) -> dic
     return _req("GET", f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/commits")
 
 
+# ── Smart PR tools ───────────────────────────────────────────────────────────
+
+@mcp.tool()
+def get_pr_review_summary(workspace: str, repo_slug: str, pr_id: int) -> dict:
+    """Get a consolidated review summary for a pull request: metadata, comments, diff, and commits."""
+    pr_base = f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}"
+    pr_meta = _req("GET", pr_base)
+    if "error" in pr_meta:
+        return pr_meta
+    comments = _req("GET", f"{pr_base}/comments")
+    commits = _req("GET", f"{pr_base}/commits")
+    with _client() as c:
+        r = c.get(f"{BASE_URL}{pr_base}/diff")
+        diff_text = r.text if r.is_success else f"[diff fetch error {r.status_code}]"
+    return {
+        "pull_request": {
+            "id": pr_meta.get("id"),
+            "title": pr_meta.get("title"),
+            "description": pr_meta.get("description"),
+            "state": pr_meta.get("state"),
+            "author": pr_meta.get("author", {}).get("display_name"),
+            "source_branch": pr_meta.get("source", {}).get("branch", {}).get("name"),
+            "destination_branch": pr_meta.get("destination", {}).get("branch", {}).get("name"),
+            "created_on": pr_meta.get("created_on"),
+            "updated_on": pr_meta.get("updated_on"),
+            "reviewers": [rv.get("display_name") for rv in pr_meta.get("reviewers", [])],
+            "participants": [
+                {
+                    "user": p.get("user", {}).get("display_name"),
+                    "role": p.get("role"),
+                    "approved": p.get("approved"),
+                }
+                for p in pr_meta.get("participants", [])
+            ],
+            "task_count": pr_meta.get("task_count", 0),
+            "comment_count": pr_meta.get("comment_count", 0),
+        },
+        "comments": comments.get("values", []),
+        "commits": commits.get("values", []),
+        "diff": diff_text,
+    }
+
+
+@mcp.tool()
+def list_pr_inline_comments(workspace: str, repo_slug: str, pr_id: int) -> dict:
+    """List only inline (file/line-level) comments on a pull request, with filename and line info."""
+    resp = _req(
+        "GET",
+        f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/comments",
+        params={"pagelen": 100},
+    )
+    if "error" in resp:
+        return resp
+    inline_comments = [
+        {
+            "id": c.get("id"),
+            "filename": c.get("inline", {}).get("path"),
+            "from_line": c.get("inline", {}).get("from"),
+            "to_line": c.get("inline", {}).get("to"),
+            "content": c.get("content", {}).get("raw"),
+            "author": c.get("user", {}).get("display_name"),
+            "created_on": c.get("created_on"),
+        }
+        for c in resp.get("values", [])
+        if c.get("inline")
+    ]
+    return {"inline_comments": inline_comments, "count": len(inline_comments)}
+
+
+@mcp.tool()
+def add_pr_inline_comment(
+    workspace: str,
+    repo_slug: str,
+    pr_id: int,
+    filename: str,
+    to_line: int,
+    content: str,
+    from_line: int = 0,
+) -> dict:
+    """Add an inline (file/line-level) comment to a specific file and line in a pull request."""
+    inline: dict[str, Any] = {"to": to_line, "path": filename}
+    if from_line:
+        inline["from"] = from_line
+    return _req(
+        "POST",
+        f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/comments",
+        json={"content": {"raw": content}, "inline": inline},
+    )
+
+
+@mcp.tool()
+def update_pr_comment(
+    workspace: str, repo_slug: str, pr_id: int, comment_id: int, content: str
+) -> dict:
+    """Update the text of an existing pull request comment (general or inline)."""
+    return _req(
+        "PUT",
+        f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/comments/{comment_id}",
+        json={"content": {"raw": content}},
+    )
+
+
+@mcp.tool()
+def delete_pr_comment(
+    workspace: str, repo_slug: str, pr_id: int, comment_id: int
+) -> dict:
+    """Delete a pull request comment (general or inline)."""
+    return _req(
+        "DELETE",
+        f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/comments/{comment_id}",
+    )
+
+
 # ════════════════════════════════════════════════════════════════════════════
 # SOURCE / FILE CONTENTS
 # ════════════════════════════════════════════════════════════════════════════
@@ -421,6 +534,44 @@ def trigger_pipeline(workspace: str, repo_slug: str, branch: str) -> dict:
 
 
 @mcp.tool()
+def trigger_custom_pipeline(
+    workspace: str,
+    repo_slug: str,
+    pipeline_name: str,
+    branch: str = "main",
+    variables: dict[str, str] | None = None,
+) -> dict:
+    """Trigger a named custom pipeline from bitbucket-pipelines.yml on a branch with optional variables.
+
+    pipeline_name: the key under 'custom:' in bitbucket-pipelines.yml, e.g. 'run-regression-tests'
+    variables: dict of variable key→value pairs, e.g. {"TEST_SCOPE": "crud", "TEST_STAGE": "stg"}
+    """
+    payload: dict[str, Any] = {
+        "target": {
+            "ref_type": "branch",
+            "type": "pipeline_ref_target",
+            "ref_name": branch,
+            "selector": {
+                "type": "custom",
+                "pattern": pipeline_name,
+            },
+        }
+    }
+    if variables:
+        payload["variables"] = [{"key": k, "value": v} for k, v in variables.items()]
+    return _req("POST", f"/repositories/{workspace}/{repo_slug}/pipelines/", json=payload)
+
+
+@mcp.tool()
+def get_pipeline_config(workspace: str, repo_slug: str, ref: str = "main") -> dict:
+    """Fetch bitbucket-pipelines.yml to see all available pipeline definitions and their variables."""
+    url = f"{BASE_URL}/repositories/{workspace}/{repo_slug}/src/{ref}/bitbucket-pipelines.yml"
+    with _client() as c:
+        r = c.get(url)
+        return {"config": r.text} if r.is_success else {"error": r.status_code, "detail": r.text}
+
+
+@mcp.tool()
 def stop_pipeline(workspace: str, repo_slug: str, pipeline_uuid: str) -> dict:
     """Stop a running pipeline."""
     return _req("POST",
@@ -443,6 +594,68 @@ def get_pipeline_step_log(workspace: str, repo_slug: str,
     with _client() as c:
         r = c.get(url)
         return {"log": r.text} if r.is_success else {"error": r.status_code, "detail": r.text}
+
+
+@mcp.tool()
+def get_failed_pipeline_logs(workspace: str, repo_slug: str, pipeline_uuid: str = "") -> dict:
+    """Get logs for all failed steps in a pipeline. If pipeline_uuid is omitted, uses the latest failed pipeline."""
+    if not pipeline_uuid:
+        pipelines_resp = _req(
+            "GET",
+            f"/repositories/{workspace}/{repo_slug}/pipelines/",
+            params={"pagelen": 10, "sort": "-created_on"},
+        )
+        if "error" in pipelines_resp:
+            return pipelines_resp
+        failed_pipeline = None
+        for p in pipelines_resp.get("values", []):
+            if p.get("state", {}).get("result", {}).get("name") in ("FAILED", "ERROR"):
+                failed_pipeline = p
+                break
+        if not failed_pipeline:
+            return {"error": "no_failed_pipeline", "detail": "No recently failed pipeline found"}
+        pipeline_uuid = failed_pipeline["uuid"]
+        pipeline_info = failed_pipeline
+    else:
+        pipeline_info = _req("GET", f"/repositories/{workspace}/{repo_slug}/pipelines/{pipeline_uuid}")
+        if "error" in pipeline_info:
+            return pipeline_info
+
+    steps_resp = _req("GET", f"/repositories/{workspace}/{repo_slug}/pipelines/{pipeline_uuid}/steps/")
+    if "error" in steps_resp:
+        return steps_resp
+
+    failed_steps = [
+        s for s in steps_resp.get("values", [])
+        if s.get("state", {}).get("result", {}).get("name") in ("FAILED", "ERROR")
+    ]
+    if not failed_steps:
+        return {"pipeline_info": pipeline_info, "failed_steps": [], "detail": "No individual steps failed"}
+
+    results = []
+    base = f"{BASE_URL}/repositories/{workspace}/{repo_slug}/pipelines/{pipeline_uuid}/steps"
+    with _client() as c:
+        for step in failed_steps:
+            step_uuid = step["uuid"]
+            r = c.get(f"{base}/{step_uuid}/log")
+            log_text = r.text if r.is_success else f"[log fetch error {r.status_code}]"
+            results.append({
+                "name": step.get("name", ""),
+                "uuid": step_uuid,
+                "state": step.get("state", {}),
+                "log": log_text,
+            })
+
+    return {
+        "pipeline_info": {
+            "uuid": pipeline_info.get("uuid"),
+            "build_number": pipeline_info.get("build_number"),
+            "state": pipeline_info.get("state"),
+            "created_on": pipeline_info.get("created_on"),
+            "target": pipeline_info.get("target"),
+        },
+        "failed_steps": results,
+    }
 
 
 # ════════════════════════════════════════════════════════════════════════════
