@@ -273,6 +273,49 @@ def list_pull_request_commits(workspace: str, repo_slug: str, pr_id: int) -> dic
     return _req("GET", f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/commits")
 
 
+# ── Smart PR tools ───────────────────────────────────────────────────────────
+
+@mcp.tool()
+def get_pr_review_summary(workspace: str, repo_slug: str, pr_id: int) -> dict:
+    """Get a consolidated review summary for a pull request: metadata, comments, diff, and commits."""
+    pr_base = f"/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}"
+    pr_meta = _req("GET", pr_base)
+    if "error" in pr_meta:
+        return pr_meta
+    comments = _req("GET", f"{pr_base}/comments")
+    commits = _req("GET", f"{pr_base}/commits")
+    with _client() as c:
+        r = c.get(f"{BASE_URL}{pr_base}/diff")
+        diff_text = r.text if r.is_success else f"[diff fetch error {r.status_code}]"
+    return {
+        "pull_request": {
+            "id": pr_meta.get("id"),
+            "title": pr_meta.get("title"),
+            "description": pr_meta.get("description"),
+            "state": pr_meta.get("state"),
+            "author": pr_meta.get("author", {}).get("display_name"),
+            "source_branch": pr_meta.get("source", {}).get("branch", {}).get("name"),
+            "destination_branch": pr_meta.get("destination", {}).get("branch", {}).get("name"),
+            "created_on": pr_meta.get("created_on"),
+            "updated_on": pr_meta.get("updated_on"),
+            "reviewers": [rv.get("display_name") for rv in pr_meta.get("reviewers", [])],
+            "participants": [
+                {
+                    "user": p.get("user", {}).get("display_name"),
+                    "role": p.get("role"),
+                    "approved": p.get("approved"),
+                }
+                for p in pr_meta.get("participants", [])
+            ],
+            "task_count": pr_meta.get("task_count", 0),
+            "comment_count": pr_meta.get("comment_count", 0),
+        },
+        "comments": comments.get("values", []),
+        "commits": commits.get("values", []),
+        "diff": diff_text,
+    }
+
+
 # ════════════════════════════════════════════════════════════════════════════
 # SOURCE / FILE CONTENTS
 # ════════════════════════════════════════════════════════════════════════════
